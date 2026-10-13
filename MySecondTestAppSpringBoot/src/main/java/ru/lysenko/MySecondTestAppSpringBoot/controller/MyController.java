@@ -19,6 +19,7 @@ import ru.lysenko.MySecondTestAppSpringBoot.model.ErrorCodes;
 import ru.lysenko.MySecondTestAppSpringBoot.model.ErrorMessages;
 import ru.lysenko.MySecondTestAppSpringBoot.model.Request;
 import ru.lysenko.MySecondTestAppSpringBoot.model.Response;
+import ru.lysenko.MySecondTestAppSpringBoot.service.ModifyRequestService;
 import ru.lysenko.MySecondTestAppSpringBoot.service.ModifyResponseService;
 import ru.lysenko.MySecondTestAppSpringBoot.service.ValidationService;
 import ru.lysenko.MySecondTestAppSpringBoot.util.DateTimeUtil;
@@ -31,17 +32,25 @@ public class MyController {
 
     private final ValidationService validationService;
     private final ModifyResponseService modifyResponseService;
+    private final ModifyRequestService modifySourceRequestService;
+    private final ModifyRequestService modifySystemNameRequestService;
 
     @Autowired
     public MyController(ValidationService validationService,
-                        @Qualifier("ModifySystemTimeResponseService") ModifyResponseService modifyResponseService) {
+                        @Qualifier("ModifySystemTimeResponseService") ModifyResponseService modifyResponseService,
+                        @Qualifier("ModifySourceRequestService") ModifyRequestService modifySourceRequestService,
+                        @Qualifier("ModifySystemNameRequestService") ModifyRequestService modifySystemNameRequestService) {
         this.validationService = validationService;
         this.modifyResponseService = modifyResponseService;
+        this.modifySourceRequestService = modifySourceRequestService;
+        this.modifySystemNameRequestService = modifySystemNameRequestService;
     }
 
     @PostMapping(value = "/feedback")
     public ResponseEntity<Response> feedback(@Valid @RequestBody Request request,
                                              BindingResult bindingResult) {
+
+        Date receivedTime = new Date();
 
         log.info("request: {}", request);
 
@@ -59,6 +68,12 @@ public class MyController {
         try {
             validationService.isValid(bindingResult);
             validationService.checkSupported(request);
+
+            request.setSystemTime(DateTimeUtil.getCustomFormat().format(receivedTime));
+            log.info("request modified (systemTime = time received by Service 1): {}", request);
+
+            modifySourceRequestService.modify(request);
+            modifySystemNameRequestService.modify(request);
         } catch (ValidationFailedException e) {
             log.error("validation failed: {}", e.getMessage());
             response.setCode(Codes.FAILED);
@@ -82,7 +97,7 @@ public class MyController {
             return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
         }
 
-        log.info("validation passed, modify response");
+        log.info("request sent to Service 2, modify response");
         modifyResponseService.modify(response);
 
         log.info("return {}: {}", HttpStatus.OK, response);
