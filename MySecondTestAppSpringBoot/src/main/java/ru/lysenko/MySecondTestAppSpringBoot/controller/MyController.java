@@ -1,14 +1,12 @@
 package ru.lysenko.MySecondTestAppSpringBoot.controller;
 
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindingResult;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -19,6 +17,7 @@ import ru.lysenko.MySecondTestAppSpringBoot.model.ErrorCodes;
 import ru.lysenko.MySecondTestAppSpringBoot.model.ErrorMessages;
 import ru.lysenko.MySecondTestAppSpringBoot.model.Request;
 import ru.lysenko.MySecondTestAppSpringBoot.model.Response;
+import ru.lysenko.MySecondTestAppSpringBoot.service.AnnualBonusService;
 import ru.lysenko.MySecondTestAppSpringBoot.service.ModifyRequestService;
 import ru.lysenko.MySecondTestAppSpringBoot.service.ModifyResponseService;
 import ru.lysenko.MySecondTestAppSpringBoot.service.ValidationService;
@@ -28,23 +27,17 @@ import java.util.Date;
 
 @Slf4j
 @RestController
+@RequiredArgsConstructor
 public class MyController {
 
     private final ValidationService validationService;
+    @Qualifier("ModifySystemTimeResponseService")
     private final ModifyResponseService modifyResponseService;
+    @Qualifier("ModifySourceRequestService")
     private final ModifyRequestService modifySourceRequestService;
+    @Qualifier("ModifySystemNameRequestService")
     private final ModifyRequestService modifySystemNameRequestService;
-
-    @Autowired
-    public MyController(ValidationService validationService,
-                        @Qualifier("ModifySystemTimeResponseService") ModifyResponseService modifyResponseService,
-                        @Qualifier("ModifySourceRequestService") ModifyRequestService modifySourceRequestService,
-                        @Qualifier("ModifySystemNameRequestService") ModifyRequestService modifySystemNameRequestService) {
-        this.validationService = validationService;
-        this.modifyResponseService = modifyResponseService;
-        this.modifySourceRequestService = modifySourceRequestService;
-        this.modifySystemNameRequestService = modifySystemNameRequestService;
-    }
+    private final AnnualBonusService annualBonusService;
 
     @PostMapping(value = "/feedback")
     public ResponseEntity<Response> feedback(@Valid @RequestBody Request request,
@@ -57,7 +50,7 @@ public class MyController {
         Response response = Response.builder()
                 .uid(request.getUid())
                 .operationUid(request.getOperationUid())
-                .systemTime(DateTimeUtil.getCustomFormat().format(new Date()))
+                .systemTime(DateTimeUtil.getCustomFormat().format(receivedTime))
                 .code(Codes.SUCCESS)
                 .errorCode(ErrorCodes.EMPTY)
                 .errorMessage(ErrorMessages.EMPTY)
@@ -69,6 +62,10 @@ public class MyController {
             validationService.isValid(bindingResult);
             validationService.checkSupported(request);
 
+            response.setAnnualBonus(annualBonusService.calculate(request.getPosition(),
+                    request.getSalary(), request.getBonus(), request.getWorkDays()));
+            log.info("response modified (annualBonus): {}", response);
+
             request.setSystemTime(DateTimeUtil.getCustomFormat().format(receivedTime));
             log.info("request modified (systemTime = time received by Service 1): {}", request);
 
@@ -76,46 +73,28 @@ public class MyController {
             modifySystemNameRequestService.modify(request);
         } catch (ValidationFailedException e) {
             log.error("validation failed: {}", e.getMessage());
-            response.setCode(Codes.FAILED);
-            response.setErrorCode(ErrorCodes.VALIDATION_EXCEPTION);
-            response.setErrorMessage(ErrorMessages.VALIDATION);
-            log.info("response changed, return {}: {}", HttpStatus.BAD_REQUEST, response);
-            return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
+            return failed(response, ErrorCodes.VALIDATION_EXCEPTION, ErrorMessages.VALIDATION, HttpStatus.BAD_REQUEST);
         } catch (UnsupportedCodeException e) {
             log.error("unsupported code: {}", e.getMessage());
-            response.setCode(Codes.FAILED);
-            response.setErrorCode(ErrorCodes.UNSUPPORTED_EXCEPTION);
-            response.setErrorMessage(ErrorMessages.UNSUPPORTED);
-            log.info("response changed, return {}: {}", HttpStatus.BAD_REQUEST, response);
-            return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
+            return failed(response, ErrorCodes.UNSUPPORTED_EXCEPTION, ErrorMessages.UNSUPPORTED, HttpStatus.BAD_REQUEST);
         } catch (Exception e) {
             log.error("unknown exception: {}", e.getMessage());
-            response.setCode(Codes.FAILED);
-            response.setErrorCode(ErrorCodes.UNKNOWN_EXCEPTION);
-            response.setErrorMessage(ErrorMessages.UNKNOWN);
-            log.info("response changed, return {}: {}", HttpStatus.INTERNAL_SERVER_ERROR, response);
-            return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
+            return failed(response, ErrorCodes.UNKNOWN_EXCEPTION, ErrorMessages.UNKNOWN, HttpStatus.INTERNAL_SERVER_ERROR);
         }
 
-        log.info("request sent to Service 2, modify response");
         modifyResponseService.modify(response);
 
         log.info("return {}: {}", HttpStatus.OK, response);
         return new ResponseEntity<>(response, HttpStatus.OK);
     }
 
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<Response> handleNotReadable(HttpMessageNotReadableException e) {
-        log.error("request not readable: {}", e.getMostSpecificCause().getMessage());
+    private ResponseEntity<Response> failed(Response response, ErrorCodes errorCode,
+                                            ErrorMessages errorMessage, HttpStatus status) {
+        response.setCode(Codes.FAILED);
+        response.setErrorCode(errorCode);
+        response.setErrorMessage(errorMessage);
 
-        Response response = Response.builder()
-                .systemTime(DateTimeUtil.getCustomFormat().format(new Date()))
-                .code(Codes.FAILED)
-                .errorCode(ErrorCodes.VALIDATION_EXCEPTION)
-                .errorMessage(ErrorMessages.VALIDATION)
-                .build();
-
-        log.info("response changed, return {}: {}", HttpStatus.BAD_REQUEST, response);
-        return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
+        log.info("response changed, return {}: {}", status, response);
+        return new ResponseEntity<>(response, status);
     }
 }
